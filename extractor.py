@@ -14,6 +14,8 @@ from email.header import decode_header, make_header
 from email.policy import default as email_policy
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+import tldextract
+
 from models import ExtractedFeatures, LinkMismatch
 
 # High-signal urgency / pressure language often abused in credential theft.
@@ -106,13 +108,13 @@ def _normalize_url_for_dedupe(url: str) -> str:
 
 def _registrable_domain(host: str) -> str:
     """
-    Best-effort public suffix handling without extra dependencies:
-    take the last two labels for common TLDs (heuristic, not PSL-accurate).
+    Registrable domain (eTLD+1) using the Public Suffix List via tldextract.
     """
     host = host.lower().split(":")[0].strip(".")
-    labels = host.split(".")
-    if len(labels) >= 2:
-        return ".".join(labels[-2:])
+    ext = tldextract.extract(host)
+    tdu = ext.top_domain_under_public_suffix
+    if tdu:
+        return tdu
     return host
 
 
@@ -230,9 +232,8 @@ def extract_features(raw_email: str) -> ExtractedFeatures:
         except Exception:
             continue
 
-    mismatches = _link_mismatches_from_html_and_markdown(body) + _link_mismatches_from_html_and_markdown(
-        text
-    )
+    mismatches = _link_mismatches_from_html_and_markdown(body)
+    mismatches += _link_mismatches_from_html_and_markdown(text)
     # Dedupe mismatches by (href, display_domain_guess)
     uniq: dict[tuple[str, str | None], LinkMismatch] = {}
     for lm in mismatches:

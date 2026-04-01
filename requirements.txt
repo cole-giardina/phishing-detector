@@ -7,3 +7,6 @@ pydantic>=2.0.0
 
 # Anthropic official SDK (Messages API)
 anthropic>=0.40.0
+
+# Public-suffix-aware registrable domains
+tldextract>=5.0.0

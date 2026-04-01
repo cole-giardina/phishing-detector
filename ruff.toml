@@ -1,0 +1,9 @@
+target-version = "py311"
+line-length = 100
+src = ["."]
+
+[lint]
+select = ["E", "F", "I", "UP", "W"]
+
+[lint.per-file-ignores]
+"scripts/evaluate.py" = ["E402"]

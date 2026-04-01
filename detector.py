@@ -34,17 +34,22 @@ def _features_payload(features: ExtractedFeatures) -> str:
     return features.model_dump_json(indent=2)
 
 
-SYSTEM_PROMPT = """You are an email security analyst. You receive structured JSON features extracted from an email (sender, subject snippets, URLs, urgency keyword hits, and link display/href mismatches). You do not receive the full raw message.
-
-Your task:
-1. Classify the message as exactly one of: "phishing", "suspicious", or "safe".
-2. Assign confidence between 0 and 1 based on how strong the evidence is.
-3. List concise "signals" — short bullet-style strings citing specific features (e.g. mismatched domains, urgency language, suspicious TLD patterns).
-4. Provide a brief explanation tying signals to the verdict.
-
-Respond with ONLY a single JSON object. No markdown fences, no prose before or after. The JSON must match this schema:
-{"verdict":"phishing"|"suspicious"|"safe","confidence":0.0,"signals":["..."],"explanation":"..."}
-"""
+SYSTEM_PROMPT = (
+    "You are an email security analyst. You receive structured JSON features "
+    "extracted from an email (sender, subject snippets, URLs, urgency keyword "
+    "hits, and link display/href mismatches). You do not receive the full raw "
+    "message.\n\n"
+    "Your task:\n"
+    '1. Classify the message as exactly one of: "phishing", "suspicious", or "safe".\n'
+    "2. Assign confidence between 0 and 1 based on how strong the evidence is.\n"
+    "3. List concise \"signals\" — short bullet-style strings citing specific "
+    "features (e.g. mismatched domains, urgency language, suspicious TLD patterns).\n"
+    "4. Provide a brief explanation tying signals to the verdict.\n\n"
+    "Respond with ONLY a single JSON object. No markdown fences, no prose before "
+    "or after. The JSON must match this schema:\n"
+    '{"verdict":"phishing"|"suspicious"|"safe","confidence":0.0,'
+    '"signals":["..."],"explanation":"..."}\n'
+)
 
 
 def _build_user_prompt(features: ExtractedFeatures) -> str:
@@ -54,8 +59,8 @@ def _build_user_prompt(features: ExtractedFeatures) -> str:
     )
 
 
-def _parse_detection_json(text: str) -> DetectionResult:
-    # Model is instructed to emit raw JSON; trim defensively.
+def parse_detection_json(text: str) -> DetectionResult:
+    """Parse classifier JSON output (used by Claude path and tests)."""
     cleaned = text.strip()
     data = json.loads(cleaned)
     return DetectionResult.model_validate(data)
@@ -70,16 +75,20 @@ class ClaudePhishingDetector:
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "claude-sonnet-4-20250514",
+        model: str | None = None,
         max_tokens: int = 1500,
     ) -> None:
         key = api_key or os.environ.get("ANTHROPIC_API_KEY")
         if not key:
             raise ValueError(
-                "ANTHROPIC_API_KEY is not set; export it or pass api_key= to ClaudePhishingDetector."
+                "ANTHROPIC_API_KEY is not set; export it or pass api_key= "
+                "to ClaudePhishingDetector."
             )
         self._client = Anthropic(api_key=key)
-        self._model = model
+        self._model = model or os.environ.get(
+            "ANTHROPIC_MODEL",
+            "claude-sonnet-4-20250514",
+        )
         self._max_tokens = max_tokens
 
     def classify(self, features: ExtractedFeatures) -> DetectionResult:
@@ -97,4 +106,53 @@ class ClaudePhishingDetector:
             if block.type == "text":
                 text_parts.append(block.text)
         raw = "".join(text_parts)
-        return _parse_detection_json(raw)
+        return parse_detection_json(raw)
+
+
+class OfflinePhishingDetector:
+    """
+    Rule-based classifier: no API keys, useful for CI and offline evaluation.
+    Implements `PhishingClassifier`.
+    """
+
+    def classify(self, features: ExtractedFeatures) -> DetectionResult:
+        signals: list[str] = []
+        if features.link_mismatches:
+            signals.append("Anchor text references a domain that differs from the link host.")
+            return DetectionResult(
+                verdict="phishing",
+                confidence=0.88,
+                signals=signals,
+                explanation="Link display/target mismatch is a strong deception signal.",
+            )
+        if features.urgency_keyword_hits and features.unique_registered_domains:
+            signals.append("Urgency language combined with outbound links.")
+            return DetectionResult(
+                verdict="suspicious",
+                confidence=0.62,
+                signals=signals,
+                explanation="Pressure cues and links warrant manual review.",
+            )
+        if features.unique_registered_domains:
+            return DetectionResult(
+                verdict="suspicious",
+                confidence=0.45,
+                signals=[
+                    "Message contains external URLs; verify sender and destination.",
+                ],
+                explanation=(
+                    "URLs present without stronger deception signals; "
+                    "treat as low-confidence risk."
+                ),
+            )
+        return DetectionResult(
+            verdict="safe",
+            confidence=0.72,
+            signals=[
+                "No strong structural or lexical phishing signals in extracted features.",
+            ],
+            explanation=(
+                "No link mismatches or urgency+URL combinations detected "
+                "in the extracted features."
+            ),
+        )

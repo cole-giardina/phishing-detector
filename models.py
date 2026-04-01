@@ -16,6 +16,7 @@ class AnalyzeRequest(BaseModel):
     raw_email: str = Field(
         ...,
         min_length=1,
+        max_length=256_000,
         description="Full or partial RFC 822–style message, or unstructured text.",
     )
 
